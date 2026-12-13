@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>蟻群最佳化 Ant Colony Optimization｜費洛蒙覓食與 TSP 旅行推銷員</title>
+<style>
+:root{--bg:#0d110c;--panel:#171e15;--panel2:#212b1e;--ink:#eef3e6;--mut:#a7b59b;--acc:#ffb454;--acc2:#8fd05f;--bad:#ff6b7a;--line:#33402c}
+*{box-sizing:border-box}html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;line-height:1.55}
+header{padding:20px 16px 6px;max-width:1180px;margin:0 auto}
+h1{font-size:clamp(22px,4.5vw,34px);margin:0 0 4px}
+.sub{color:var(--mut);margin:0 0 6px;font-size:15px}
+main{max-width:1180px;margin:0 auto;padding:10px 16px 24px;display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:920px){main{grid-template-columns:minmax(0,1fr) 320px}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+canvas{display:block;width:100%;height:auto;border-radius:10px;background:#131a11;touch-action:none}
+#board{aspect-ratio:14/9;cursor:pointer}
+#chart{aspect-ratio:16/6;margin-top:10px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--mut);margin-top:8px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 2px}
+button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:9px 14px;font-size:15px;cursor:pointer;min-height:42px}
+button:hover{border-color:var(--acc)}button.primary{background:var(--acc);color:#23160a;border-color:var(--acc);font-weight:700}
+button[aria-pressed="true"]{background:var(--acc2);color:#14240a;border-color:var(--acc2);font-weight:700}
+label.ctl{display:block;font-size:14px;color:var(--mut);margin:12px 0 2px}
+label.ctl b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);height:32px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.stat{background:var(--panel2);border-radius:10px;padding:8px 10px}
+.stat .k{font-size:12px;color:var(--mut)}.stat .v{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
+#status{font-size:15px;min-height:24px;color:var(--acc2);font-weight:600}
+.note{font-size:13.5px;color:var(--mut)}
+h2{font-size:17px;margin:4px 0 8px}
+footer{max-width:1180px;margin:0 auto;padding:0 16px 34px;color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+<h1>🐜 蟻群最佳化</h1>
+<p class="sub">螞蟻用費洛蒙標記走過的路：短路徑往返更快、累積更多費洛蒙，整個蟻群便逐漸收斂到最短路徑。同樣的規則也能解旅行推銷員問題（TSP）。</p>
+</header>
+<main>
+<section class="card">
+<div class="row" style="margin-top:0">
+<button id="btnForage" aria-pressed="true">🌿 覓食模式</button>
+<button id="btnTsp" aria-pressed="false">🗺️ TSP 模式</button>
+</div>
+<canvas id="board" width="1120" height="720" aria-label="蟻群模擬畫布"></canvas>
+<div class="legend" id="legend"></div>
+<canvas id="chart" width="1120" height="420" aria-label="收斂圖"></canvas>
+<div class="legend" id="chartLegend"></div>
+<p id="status" role="status"></p>
+<div class="row">
+<button id="btnPlay" class="primary">⏸ 暫停</button>
+<button id="btnStep">⏩ 快轉</button>
+<button id="btnReset">↺ 重置</button>
+</div>
+</section>
+<aside class="card">
+<h2>控制</h2>
+<label class="ctl">螞蟻數量 <b id="vAnts">60</b></label>
+<input id="rngAnts" type="range" min="10" max="200" step="10" value="60">
+<label class="ctl">費洛蒙蒸發率 ρ <b id="vEvap">0.08</b></label>
+<input id="rngEvap" type="range" min="0" max="0.5" step="0.01" value="0.08">
+<label class="ctl">α 費洛蒙權重 <b id="vAlpha">1.0</b></label>
+<input id="rngAlpha" type="range" min="0" max="3" step="0.1" value="1">
+<label class="ctl">β 啟發式權重 <b id="vBeta">2.0</b></label>
+<input id="rngBeta" type="range" min="0" max="5" step="0.1" value="2">
+<label class="ctl">城市數量（TSP）<b id="vCities">12</b></label>
+<input id="rngCities" type="range" min="6" max="20" step="1" value="12">
+<label class="ctl">模擬速度 <b id="vSpeed">1×</b></label>
+<input id="rngSpeed" type="range" min="1" max="8" step="1" value="2">
+<div class="stats">
+<div class="stat"><div class="k" id="k1">時間（tick）</div><div class="v" id="st1">0</div></div>
+<div class="stat"><div class="k" id="k2">完成覓食趟數</div><div class="v" id="st2">0</div></div>
+<div class="stat"><div class="k" id="k3">短缺口費洛蒙</div><div class="v" id="st3">0</div></div>
+<div class="stat"><div class="k" id="k4">長缺口費洛蒙</div><div class="v" id="st4">0</div></div>
+</div>
+<h2 style="margin-top:16px">模型說明</h2>
+<p class="note"><strong>覓食模式</strong>：巢穴與食物之間有一道牆，只有中央（短路）與上下兩端（長路）三個缺口。螞蟻每步依機率 ∝ τ<sup>α</sup>·η<sup>β</sup> 選格（τ＝費洛蒙、η＝朝食物／巢穴的氣味梯度），找到食物後沿原路返回並沿途留下費洛蒙，沉積量與路徑長度成反比；費洛蒙每 20 tick 以速率 ρ 蒸發。短路往返快、沉積濃，逐漸「勝出」。點按畫布可增減障礙格。</p>
+<p class="note"><strong>TSP 模式</strong>：每代每隻螞蟻依機率 ∝ τ<sup>α</sup>·(1/d)<sup>β</sup> 逐城建構巡迴路線，之後所有螞蟻在走過的邊上沉積 Q/L（L＝路線長），費洛蒙以 ρ 蒸發並夾在 [τ<sub>min</sub>, τ<sub>max</sub>]（MMAS 式）。城市數 ≤ 10 時同時以暴力枚舉算出真正最佳解，顯示差距 %。點按畫布可新增城市。</p>
+<p class="note">簡化之處：真實螞蟻還有接觸化學訊號、個體差異與多種費洛蒙；氣味梯度 η 是為了讓搜尋可行而加入的啟發式。ACO 是啟發式演算法，不保證找到最佳解。</p>
+</aside>
+</main>
+<footer>
+<p><strong>免責聲明：</strong>本頁為簡化的教育模擬，僅供學習蟻群最佳化（ACO）概念；模擬結果不保證最佳解，參數為教學設定。資料不離開你的瀏覽器。</p>
+</footer>
+<script>
+"use strict";
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const clamp=(x,lo,hi)=>x<lo?lo:x>hi?hi:x;
+
+/* ================= Foraging ================= */
+const GRID={w:56,h:36};
+const NEST={x:4,y:18},FOOD={x:51,y:18};
+const SHORT_GAP=[{x:28,y:17},{x:28,y:18},{x:28,y:19}];
+const LONG_GAPS=[{x:28,y:3},{x:28,y:4},{x:28,y:32},{x:28,y:33}];
+const FORAGE_DEFAULTS={ants:60,evaporation:0.08,alpha:1,beta:2,deposit:40,tauMax:6};
+function defaultObstacles(){
+  const obs=new Set(),gapY=new Set([3,4,17,18,19,32,33]);
+  for(let y=0;y<GRID.h;y++)if(!gapY.has(y))obs.add(28+","+y);
+  return obs;
+}
+function createForage(params,seed){
+  const P=Object.assign({},FORAGE_DEFAULTS,params||{});
+  const rng=mulberry32(seed===undefined?4242:seed);
+  const st={P,rng,time:0,obstacles:defaultObstacles(),
+    tau:new Float64Array(GRID.w*GRID.h),ants:[],trips:0,history:[],
+    bestTrip:Infinity,lastTrip:null};
+  for(let i=0;i<P.ants;i++)st.ants.push(spawnAnt(st));
+  return st;
+}
+function spawnAnt(st){
+  return{x:NEST.x,y:NEST.y,mode:"search",path:[],pathSet:new Set(),deposit:0,wait:(st.rng()*40)|0};
+}
+const idx=(x,y)=>y*GRID.w+x;
+function gapMean(st,cells){return cells.reduce((a,c)=>a+st.tau[idx(c.x,c.y)],0)/cells.length;}
+function stepForage(st){
+  const P=st.P;st.time++;
+  for(const ant of st.ants){
+    if(ant.wait>0){ant.wait--;continue;}
+    if(ant.mode==="return"){
+      /* walk back along recorded path, depositing pheromone */
+      const cell=ant.path.pop();
+      if(cell){ant.x=cell.x;ant.y=cell.y;
+        const i=idx(cell.x,cell.y);
+        st.tau[i]=Math.min(P.tauMax,st.tau[i]+ant.deposit);}
+      if(ant.path.length===0){ /* back at nest */
+        st.trips++;ant.mode="search";ant.pathSet=new Set();ant.wait=(st.rng()*10)|0;
+      }
+      continue;
+    }
+    /* searching: choose neighbour ∝ tau^alpha * eta^beta, avoid revisits */
+    const target=FOOD;
+    const cands=[];
+    for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1]]){
+      const nx=ant.x+dx,ny=ant.y+dy;
+      if(nx<0||ny<0||nx>=GRID.w||ny>=GRID.h)continue;
+      if(st.obstacles.has(nx+","+ny))continue;
+      const dist=Math.hypot(target.x-nx,target.y-ny);
+      const eta=Math.exp(-dist/9); /* scent gradient */
+      let w=Math.pow(st.tau[idx(nx,ny)]+0.02,P.alpha)*Math.pow(eta,P.beta);
+      if(ant.dx===dx&&ant.dy===dy)w*=1.7; /* momentum: prefer going straight */
+      if(ant.pathSet.has(nx+","+ny))w*=0.02; /* strongly avoid loops */
+      cands.push({x:nx,y:ny,w});
+    }
+    if(!cands.length)continue;
+    let total=cands.reduce((a,c)=>a+c.w,0),r=st.rng()*total,pick=cands[cands.length-1];
+    for(const c of cands){r-=c.w;if(r<=0){pick=c;break;}}
+    ant.path.push({x:ant.x,y:ant.y});ant.pathSet.add(ant.x+","+ant.y);
+    ant.dx=pick.x-ant.x;ant.dy=pick.y-ant.y;ant.x=pick.x;ant.y=pick.y;
+    if(ant.x===FOOD.x&&ant.y===FOOD.y){
+      const len=ant.path.length;
+      ant.mode="return";
+      ant.deposit=P.deposit/Math.max(len,1); /* shorter path -> stronger deposit */
+      st.lastTrip=len;if(len<st.bestTrip)st.bestTrip=len;
+    }
+    if(ant.path.length>1400){ /* lost ant gives up, respawn */
+      Object.assign(ant,spawnAnt(st));ant.wait=0;
+    }
+  }
+  if(st.time%20===0){
+    const keep=1-P.evaporation;
+    for(let i=0;i<st.tau.length;i++)st.tau[i]*=keep;
+  }
+  if(st.time%25===0){
+    st.history.push({t:st.time,trips:st.trips,
+      short:gapMean(st,SHORT_GAP),long:gapMean(st,LONG_GAPS)});
+    if(st.history.length>800)st.history.shift();
+  }
+  return{t:st.time,trips:st.trips,short:gapMean(st,SHORT_GAP),long:gapMean(st,LONG_GAPS)};
+}
+function runForage(st,ticks){let r;for(let i=0;i<ticks;i++)r=stepForage(st);return r;}
+
+/* ================= TSP / ACO ================= */
+const TSP_DEFAULTS={ants:24,evaporation:0.1,alpha:1,beta:3,Q:600,tauInit:1,tauMin:0.02,tauMax:8};
+function makeCities(n,rng){
+  const cities=[];
+  for(let i=0;i<n;i++)cities.push({x:70+rng()*980,y:60+rng()*600});
+  return cities;
+}
+function distMatrix(cities){
+  return cities.map(a=>cities.map(b=>Math.hypot(a.x-b.x,a.y-b.y)));
+}
+function tourLength(cities,tour){
+  let L=0;
+  for(let i=0;i<tour.length;i++){
+    const a=cities[tour[i]],b=cities[tour[(i+1)%tour.length]];
+    L+=Math.hypot(a.x-b.x,a.y-b.y);
+  }
+  return L;
+}
+function edgeProbabilities(taus,dists,alpha,beta){
+  const w=taus.map((tau,i)=>Math.pow(tau,alpha)*Math.pow(1/Math.max(dists[i],1e-9),beta));
+  const total=w.reduce((a,b)=>a+b,0);
+  return total>0?w.map(x=>x/total):w.map(()=>1/w.length);
+}
+function constructTour(st,start){
+  const n=st.cities.length,visited=new Set([start]),tour=[start];
+  let cur=start;
+  while(tour.length<n){
+    const cand=[],taus=[],dists=[];
+    for(let j=0;j<n;j++)if(!visited.has(j)){cand.push(j);taus.push(st.tau[cur][j]);dists.push(st.D[cur][j]);}
+    const probs=edgeProbabilities(taus,dists,st.P.alpha,st.P.beta);
+    let r=st.rng(),pick=cand[cand.length-1];
+    for(let k=0;k<cand.length;k++){r-=probs[k];if(r<=0){pick=cand[k];break;}}
+    tour.push(pick);visited.add(pick);cur=pick;
+  }
+  return tour;
+}
+function createTSP(n,seed,params,cities){
+  const P=Object.assign({},TSP_DEFAULTS,params||{});
+  const rng=mulberry32(seed===undefined?99:seed);
+  const cs=cities||makeCities(n,rng);
+  const st={P,rng,cities:cs,D:distMatrix(cs),iter:0,
+    tau:cs.map(()=>cs.map(()=>P.tauInit)),
+    bestTour:null,bestLength:Infinity,history:[]};
+  return st;
+}
+function acoIterate(st){
+  const P=st.P,n=st.cities.length,tours=[];
+  for(let a=0;a<P.ants;a++){
+    const tour=constructTour(st,(st.rng()*n)|0);
+    const L=tourLength(st.cities,tour);
+    tours.push({tour,L});
+    if(L<st.bestLength){st.bestLength=L;st.bestTour=tour.slice();}
+  }
+  const keep=1-P.evaporation;
+  for(let i=0;i<n;i++)for(let j=0;j<n;j++)
+    if(i!==j)st.tau[i][j]=clamp(st.tau[i][j]*keep,P.tauMin,P.tauMax);
+  for(const{tour,L}of tours){
+    const dep=P.Q/L;
+    for(let i=0;i<n;i++){
+      const a=tour[i],b=tour[(i+1)%n];
+      st.tau[a][b]=clamp(st.tau[a][b]+dep,P.tauMin,P.tauMax);
+      st.tau[b][a]=clamp(st.tau[b][a]+dep,P.tauMin,P.tauMax);
+    }
+  }
+  st.iter++;
+  st.history.push({iter:st.iter,best:st.bestLength});
+  return{iter:st.iter,best:st.bestLength,bestTour:st.bestTour};
+}
+function runACO(st,iters){let r;for(let i=0;i<iters;i++)r=acoIterate(st);return r;}
+function bruteForce(cities){
+  const n=cities.length;
+  if(n>11)throw new Error("bruteForce only for n<=11");
+  const rest=Array.from({length:n-1},(_,i)=>i+1);
+  let best=Infinity,bestTour=null;
+  (function permute(arr,l){
+    if(l===arr.length){
+      const tour=[0,...arr],L=tourLength(cities,tour);
+      if(L<best){best=L;bestTour=tour;}
+      return;
+    }
+    for(let i=l;i<arr.length;i++){
+      [arr[l],arr[i]]=[arr[i],arr[l]];permute(arr,l+1);[arr[l],arr[i]]=[arr[i],arr[l]];
+    }
+  })(rest,0);
+  return{length:best,tour:bestTour};
+}
+function nearestNeighbor(cities,start){
+  const D=distMatrix(cities),n=cities.length,vis=new Set([start||0]),tour=[start||0];
+  while(tour.length<n){
+    const cur=tour[tour.length-1];let bj=-1,bd=Infinity;
+    for(let j=0;j<n;j++)if(!vis.has(j)&&D[cur][j]<bd){bd=D[cur][j];bj=j;}
+    tour.push(bj);vis.add(bj);
+  }
+  return{tour,length:tourLength(cities,tour)};
+}
+
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+const board=$("board"),chart=$("chart");
+const bctx=board.getContext&&board.getContext("2d");
+const cctx=chart.getContext&&chart.getContext("2d");
+let mode="forage",playing=true,speed=2;
+let forage=createForage({},20261214);
+let tsp=null,optimum=null;
+function uiParams(){
+  return{ants:+$("rngAnts").value,evaporation:+$("rngEvap").value,
+    alpha:+$("rngAlpha").value,beta:+$("rngBeta").value};
+}
+function resetTSP(seed){
+  const p=uiParams();
+  tsp=createTSP(+$("rngCities").value,seed,
+    {ants:Math.max(10,Math.round(p.ants/2)),evaporation:Math.max(p.evaporation,0.02),
+     alpha:p.alpha,beta:Math.max(p.beta,0.5)});
+  optimum=tsp.cities.length<=10?bruteForce(tsp.cities):null;
+}
+function setMode(m){
+  mode=m;
+  $("btnForage").setAttribute("aria-pressed",String(m==="forage"));
+  $("btnTsp").setAttribute("aria-pressed",String(m==="tsp"));
+  if(m==="tsp"){
+    if(+$("rngBeta").value<2){$("rngBeta").value=3;$("vBeta").textContent="3.0";}
+    if(!tsp)resetTSP(20261214);
+    $("legend").innerHTML="<span>● 城市（點按新增）</span><span style='color:#ffb454'>— 目前最佳路線</span><span style='color:#8fd05f'>— 費洛蒙強的邊</span>";
+    $("chartLegend").innerHTML="<span style='color:#ffb454'>— 每代最佳路線長度（收斂曲線）</span>";
+    $("k1").textContent="代數";$("k2").textContent="最佳路線長";
+    $("k3").textContent="暴力最佳解";$("k4").textContent="與最佳解差距";
+  }else{
+    if(+$("rngBeta").value>2.5){$("rngBeta").value=2;$("vBeta").textContent="2.0";}
+    $("legend").innerHTML="<span>🏠 巢穴</span><span>🍬 食物</span><span style='color:#ffb454'>■ 費洛蒙</span><span>🐜 螞蟻（亮＝帶食物返回）</span><span>點按增減障礙</span>";
+    $("chartLegend").innerHTML="<span style='color:#8fd05f'>— 中央短缺口費洛蒙</span><span style='color:#ff6b7a'>— 上下長缺口費洛蒙</span>";
+    $("k1").textContent="時間（tick）";$("k2").textContent="完成覓食趟數";
+    $("k3").textContent="短缺口費洛蒙";$("k4").textContent="長缺口費洛蒙";
+  }
+  draw();refresh();
+}
+function drawForage(){
+  const W=board.width,H=board.height,cw=W/GRID.w,ch=H/GRID.h;
+  bctx.fillStyle="#131a11";bctx.fillRect(0,0,W,H);
+  for(let y=0;y<GRID.h;y++)for(let x=0;x<GRID.w;x++){
+    const t=forage.tau[idx(x,y)];
+    if(t>0.01){bctx.fillStyle=`rgba(255,180,84,${clamp(t/3,0.06,0.92)})`;
+      bctx.fillRect(x*cw,y*ch,cw,ch);}
+  }
+  bctx.fillStyle="#3d4a38";
+  for(const key of forage.obstacles){const[x,y]=key.split(",").map(Number);
+    bctx.fillRect(x*cw,y*ch,cw,ch);}
+  bctx.font=`${Math.round(ch*1.5)}px system-ui`;bctx.textAlign="center";
+  bctx.fillText("🏠",(NEST.x+0.5)*cw,(NEST.y+0.9)*ch);
+  bctx.fillText("🍬",(FOOD.x+0.5)*cw,(FOOD.y+0.9)*ch);
+  for(const ant of forage.ants){
+    bctx.fillStyle=ant.mode==="return"?"#ffe9a8":"#e8e2d0";
+    bctx.beginPath();bctx.arc((ant.x+0.5)*cw,(ant.y+0.5)*ch,cw*0.34,0,6.2832);bctx.fill();
+    bctx.fillStyle="#2a2118";
+    bctx.beginPath();bctx.arc((ant.x+0.5)*cw,(ant.y+0.5)*ch,cw*0.16,0,6.2832);bctx.fill();
+  }
+  bctx.textAlign="left";
+}
+function drawTSP(){
+  const W=board.width,H=board.height;
+  bctx.fillStyle="#131a11";bctx.fillRect(0,0,W,H);
+  const sx=W/1120,sy=H/720;
+  /* pheromone edges */
+  for(let i=0;i<tsp.cities.length;i++)for(let j=i+1;j<tsp.cities.length;j++){
+    const t=tsp.tau[i][j];
+    if(t>0.35){bctx.strokeStyle=`rgba(143,208,95,${clamp((t-0.35)/3,0.05,0.8)})`;
+      bctx.lineWidth=1+clamp(t,0,4);
+      bctx.beginPath();bctx.moveTo(tsp.cities[i].x*sx,tsp.cities[i].y*sy);
+      bctx.lineTo(tsp.cities[j].x*sx,tsp.cities[j].y*sy);bctx.stroke();}
+  }
+  if(tsp.bestTour){
+    bctx.strokeStyle="#ffb454";bctx.lineWidth=3.5;bctx.beginPath();
+    tsp.bestTour.forEach((ci,k)=>{const c=tsp.cities[ci];
+      k?bctx.lineTo(c.x*sx,c.y*sy):bctx.moveTo(c.x*sx,c.y*sy);});
+    bctx.closePath();bctx.stroke();
+  }
+  tsp.cities.forEach((c,i)=>{
+    bctx.fillStyle="#eef3e6";bctx.beginPath();bctx.arc(c.x*sx,c.y*sy,11,0,6.2832);bctx.fill();
+    bctx.fillStyle="#14240a";bctx.font="bold 15px system-ui";bctx.textAlign="center";
+    bctx.fillText(String(i),c.x*sx,c.y*sy+5);
+  });
+  bctx.textAlign="left";
+}
+function drawChart(){
+  if(!cctx)return;
+  const W=chart.width,H=chart.height;
+  cctx.fillStyle="#131a11";cctx.fillRect(0,0,W,H);
+  const line=(vals,col,minV,maxV)=>{
+    if(vals.length<2)return;
+    cctx.strokeStyle=col;cctx.lineWidth=2.5;cctx.beginPath();
+    vals.forEach((v,i)=>{const x=14+i/(vals.length-1)*(W-28),
+      y=H-16-(v-minV)/Math.max(maxV-minV,1e-9)*(H-40);
+      i?cctx.lineTo(x,y):cctx.moveTo(x,y);});
+    cctx.stroke();
+  };
+  cctx.fillStyle="#a7b59b";cctx.font="20px system-ui";
+  if(mode==="forage"){
+    const h=forage.history;
+    const maxV=Math.max(0.5,...h.map(p=>Math.max(p.short,p.long)));
+    line(h.map(p=>p.short),"#8fd05f",0,maxV);
+    line(h.map(p=>p.long),"#ff6b7a",0,maxV);
+    cctx.fillText("缺口平均費洛蒙（峰值刻度 "+maxV.toFixed(2)+"）",14,28);
+  }else{
+    const h=tsp.history;
+    if(h.length){
+      const maxV=h[0].best,minV=Math.min(...h.map(p=>p.best))*0.98;
+      line(h.map(p=>p.best),"#ffb454",minV,maxV);
+      if(optimum){
+        const y=H-16-(optimum.length-minV)/Math.max(maxV-minV,1e-9)*(H-40);
+        cctx.strokeStyle="#8fd05f";cctx.setLineDash([7,6]);
+        cctx.beginPath();cctx.moveTo(14,y);cctx.lineTo(W-14,y);cctx.stroke();cctx.setLineDash([]);
+        cctx.fillStyle="#8fd05f";cctx.fillText("暴力最佳解 "+optimum.length.toFixed(0),14,y-8);
+      }
+      cctx.fillStyle="#a7b59b";cctx.fillText("最佳路線長度 vs 代數",14,28);
+    }
+  }
+}
+function draw(){if(!bctx)return;mode==="forage"?drawForage():drawTSP();drawChart();}
+function refresh(){
+  if(mode==="forage"){
+    $("st1").textContent=forage.time.toLocaleString("zh-Hant");
+    $("st2").textContent=forage.trips;
+    $("st3").textContent=gapMean(forage,SHORT_GAP).toFixed(2);
+    $("st4").textContent=gapMean(forage,LONG_GAPS).toFixed(2);
+    $("status").textContent=forage.trips>0
+      ?`已完成 ${forage.trips} 趟覓食；最短搜尋路徑 ${forage.bestTrip===Infinity?"—":forage.bestTrip} 格。費洛蒙正集中到中央短缺口…`
+      :"螞蟻探索中，等待第一隻找到食物…";
+  }else{
+    $("st1").textContent=tsp.iter;
+    $("st2").textContent=isFinite(tsp.bestLength)?tsp.bestLength.toFixed(0):"—";
+    $("st3").textContent=optimum?optimum.length.toFixed(0):"n>10 不計算";
+    $("st4").textContent=(optimum&&isFinite(tsp.bestLength))
+      ?((tsp.bestLength/optimum.length-1)*100).toFixed(1)+"%":"—";
+    $("status").textContent=tsp.iter>0
+      ?`第 ${tsp.iter} 代：最佳路線長 ${tsp.bestLength.toFixed(0)}${optimum?`，距最佳解 ${((tsp.bestLength/optimum.length-1)*100).toFixed(1)}%`:""}。`
+      :"按播放或快轉，讓蟻群開始建構路線。";
+  }
+}
+let frameCount=0;
+function frame(){
+  if(playing){
+    if(mode==="forage"){syncForageParams();runForage(forage,speed*2);}
+    else{syncTSPParams();for(let i=0;i<speed;i++)acoIterate(tsp);}
+  }
+  frameCount++;draw();
+  if(frameCount%5===0)refresh();
+  if(typeof requestAnimationFrame==="function")requestAnimationFrame(frame);
+}
+function syncForageParams(){Object.assign(forage.P,uiParams());
+  while(forage.ants.length<forage.P.ants)forage.ants.push(spawnAnt(forage));
+  if(forage.ants.length>forage.P.ants)forage.ants.length=forage.P.ants;}
+function syncTSPParams(){const p=uiParams();
+  tsp.P.evaporation=Math.max(p.evaporation,0.02);tsp.P.alpha=p.alpha;
+  tsp.P.beta=Math.max(p.beta,0.5);tsp.P.ants=Math.max(10,Math.round(p.ants/2));}
+$("btnForage").addEventListener("click",()=>setMode("forage"));
+$("btnTsp").addEventListener("click",()=>setMode("tsp"));
+$("btnPlay").addEventListener("click",()=>{playing=!playing;
+  $("btnPlay").textContent=playing?"⏸ 暫停":"▶ 播放";});
+$("btnStep").addEventListener("click",()=>{
+  if(mode==="forage"){syncForageParams();runForage(forage,300);}
+  else{syncTSPParams();runACO(tsp,50);}
+  draw();refresh();});
+$("btnReset").addEventListener("click",()=>{
+  if(mode==="forage")forage=createForage(uiParams(),(Math.random()*1e9)|0);
+  else resetTSP((Math.random()*1e9)|0);
+  draw();refresh();});
+const bind=(id,vid,fmt)=>$(id).addEventListener("input",e=>{$(vid).textContent=fmt(+e.target.value);});
+bind("rngAnts","vAnts",v=>v);bind("rngEvap","vEvap",v=>v.toFixed(2));
+bind("rngAlpha","vAlpha",v=>v.toFixed(1));bind("rngBeta","vBeta",v=>v.toFixed(1));
+bind("rngCities","vCities",v=>v);
+$("rngSpeed").addEventListener("input",e=>{speed=+e.target.value;$("vSpeed").textContent=speed+"×";});
+$("rngCities").addEventListener("change",()=>{if(mode==="tsp"){resetTSP((Math.random()*1e9)|0);draw();refresh();}});
+board.addEventListener("pointerdown",ev=>{
+  const r=board.getBoundingClientRect();
+  const px=(ev.clientX-r.left)/r.width,py=(ev.clientY-r.top)/r.height;
+  if(mode==="forage"){
+    const gx=Math.floor(px*GRID.w),gy=Math.floor(py*GRID.h),key=gx+","+gy;
+    if((gx===NEST.x&&gy===NEST.y)||(gx===FOOD.x&&gy===FOOD.y))return;
+    forage.obstacles.has(key)?forage.obstacles.delete(key):forage.obstacles.add(key);
+  }else{
+    if(tsp.cities.length>=24)return;
+    const cities=tsp.cities.concat([{x:px*1120,y:py*720}]);
+    const p=uiParams();
+    tsp=createTSP(cities.length,1,{ants:Math.max(10,Math.round(p.ants/2)),
+      evaporation:Math.max(p.evaporation,0.02),alpha:p.alpha,beta:Math.max(p.beta,0.5)},cities);
+    optimum=cities.length<=10?bruteForce(cities):null;
+    $("rngCities").value=Math.min(cities.length,20);$("vCities").textContent=cities.length;
+  }
+  draw();refresh();
+});
+setMode("forage");
+if(typeof requestAnimationFrame==="function")requestAnimationFrame(frame);
+
+window.__app={mulberry32,GRID,NEST,FOOD,SHORT_GAP,LONG_GAPS,FORAGE_DEFAULTS,TSP_DEFAULTS,
+  createForage,stepForage,runForage,gapMean,defaultObstacles,
+  makeCities,distMatrix,tourLength,edgeProbabilities,constructTour,
+  createTSP,acoIterate,runACO,bruteForce,nearestNeighbor,
+  getMode:()=>mode,getForage:()=>forage,getTSP:()=>tsp,setMode,
+  resetForage:(seed,p)=>{forage=createForage(p||{},seed);return forage;},
+  resetTSP:(seed,n)=>{tsp=createTSP(n||12,seed,{});optimum=tsp.cities.length<=10?bruteForce(tsp.cities):null;return tsp;}};
+</script>
+</body>
+</html>
