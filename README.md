@@ -1,6 +1,6 @@
 # 蟻群最佳化 Ant Colony Optimization
 
-🔗 https://kavalan-whisky.github.io/ant-colony/
+🔗 https://whiskyboss.github.io/ant-colony/
 
 費洛蒙覓食模擬 + 以蟻群最佳化（ACO）解旅行推銷員問題（TSP），含暴力最佳解對照。
 
